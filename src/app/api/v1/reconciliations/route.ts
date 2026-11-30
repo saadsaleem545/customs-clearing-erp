@@ -10,15 +10,14 @@ export async function GET(req: NextRequest) {
 
     const where: any = {};
     if (partyId && partyId !== 'ALL') {
-      // Direct parent reconciliation ki partyId par filter lagayein
-      where.reconciliation = { partyId: partyId };
+      where.reconciliation = { partyId };
     }
 
     const items = await prisma.reconciliationItem.findMany({
       where,
       include: {
         reconciliation: {
-          include: { party: true }
+          include: { party: true },
         },
         inputMaterial: true,
         exportGd: true,
@@ -26,7 +25,12 @@ export async function GET(req: NextRequest) {
       orderBy: { id: 'desc' },
     });
 
-    return NextResponse.json({ success: true, data: items });
+    const formattedItems = items.map((item) => ({
+      ...item,
+      partyId: item.reconciliation?.partyId || item.inputMaterial?.partyId || null,
+    }));
+
+    return NextResponse.json({ success: true, data: formattedItems });
   } catch (error: any) {
     console.error('Error fetching reconciliations:', error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -63,29 +67,45 @@ export async function POST(req: NextRequest) {
     } = body;
 
     if (!partyId || !importMaterialId) {
-      return NextResponse.json({ success: false, error: 'Party ID and Import Material ID are required.' }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: 'Party ID and Import Material ID are required.' },
+        { status: 400 }
+      );
     }
 
-    const finalImportGdNo = (!importGdNumber || importGdNumber === 'GENERAL_GD' || importGdNumber === 'N/A') 
-      ? 'GD-REF-VALID' 
-      : importGdNumber;
+    const partyExists = await prisma.party.findUnique({
+      where: { id: partyId },
+      select: { id: true },
+    });
 
-    const finalCertNo = (!analysisCertNo || analysisCertNo === 'N/A') 
-      ? 'CERT-REF-VALID' 
-      : analysisCertNo;
+    if (!partyExists) {
+      return NextResponse.json(
+        { success: false, error: 'Selected party was not found.' },
+        { status: 404 }
+      );
+    }
 
-    const finalDescription = (!importParticulars || importParticulars === 'Standard Item') 
-      ? 'Import Material Item' 
-      : importParticulars;
+    const finalImportGdNo =
+      !importGdNumber || importGdNumber === 'GENERAL_GD' || importGdNumber === 'N/A'
+        ? 'GD-REF-VALID'
+        : importGdNumber;
+
+    const finalCertNo =
+      !analysisCertNo || analysisCertNo === 'N/A' ? 'CERT-REF-VALID' : analysisCertNo;
+
+    const finalDescription =
+      !importParticulars || importParticulars === 'Standard Item'
+        ? 'Import Material Item'
+        : importParticulars;
 
     let validInputMaterialId = importMaterialId;
     let existingInputMaterial = await prisma.inputMaterial.findUnique({
-      where: { id: importMaterialId }
+      where: { id: importMaterialId },
     });
 
     if (!existingInputMaterial) {
       existingInputMaterial = await prisma.inputMaterial.findFirst({
-        where: { importGdItemId: importMaterialId }
+        where: { importGdItemId: importMaterialId, partyId },
       });
 
       if (existingInputMaterial) {
@@ -93,7 +113,7 @@ export async function POST(req: NextRequest) {
       } else {
         const newCreatedInputMat = await prisma.inputMaterial.create({
           data: {
-            partyId: partyId,
+            partyId,
             importGdItemId: importMaterialId,
             pctCode: importHsCode || 'N/A',
             description: finalDescription,
@@ -102,14 +122,14 @@ export async function POST(req: NextRequest) {
             unit: uom || 'Kg',
             iocoRatio: new Decimal(1),
             standardWastagePct: new Decimal(wastagePct || 0),
-          }
+          },
         });
         validInputMaterialId = newCreatedInputMat.id;
       }
     }
 
     let parentRecon = await prisma.reconciliation.findFirst({
-      where: { partyId, overallStatus: 'PENDING' }
+      where: { partyId, overallStatus: 'PENDING' },
     });
 
     if (!parentRecon) {
@@ -124,7 +144,7 @@ export async function POST(req: NextRequest) {
           totalWastageQty: new Decimal(actualWastageKg || 0),
           totalClosingQty: new Decimal(closingBalance || 0),
           overallStatus: 'PENDING',
-        }
+        },
       });
     }
 
@@ -154,9 +174,23 @@ export async function POST(req: NextRequest) {
         unitClaim: new Decimal(0),
         calculatedDifference: new Decimal(0),
       },
+      include: {
+        reconciliation: {
+          include: { party: true },
+        },
+      },
     });
 
-    return NextResponse.json({ success: true, data: newItem }, { status: 201 });
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          ...newItem,
+          partyId,
+        },
+      },
+      { status: 201 }
+    );
   } catch (error: any) {
     console.error('Error saving reconciliation item:', error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
@@ -175,17 +209,17 @@ export async function DELETE(req: NextRequest) {
 
     const reconciliations = await prisma.reconciliation.findMany({
       where: { partyId },
-      select: { id: true }
+      select: { id: true },
     });
 
-    const reconIds = reconciliations.map(r => r.id);
+    const reconIds = reconciliations.map((r) => r.id);
 
     await prisma.reconciliationItem.deleteMany({
-      where: { reconciliationId: { in: reconIds } }
+      where: { reconciliationId: { in: reconIds } },
     });
 
     await prisma.reconciliation.deleteMany({
-      where: { partyId }
+      where: { partyId },
     });
 
     return NextResponse.json({ success: true, message: 'All reconciliations cleared successfully.' });

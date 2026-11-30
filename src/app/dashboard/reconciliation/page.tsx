@@ -136,27 +136,43 @@ export default function InputOutputDetailsPage() {
   
   const valueAdditionPct = totalConsumedValue > 0 ? ((exportVal - totalConsumedValue) / totalConsumedValue) * 100 : 0;
 
-  // --- ROBUST PARTY & CERTIFICATE RESOLUTION LOGIC ---
-  const currentPartyObj = parties.find(p => p.id === selectedPartyId || p.id === partyReconciliations[0]?.partyId || p.id === partyReconciliations[0]?.party?.id);
+  // --- PER-STATEMENT PARTY & CERTIFICATE RESOLUTION ---
+  const getPartyMetaFromRows = (rows: any[]) => {
+    const firstRec = rows[0];
+    const resolvedPartyId =
+      firstRec?.partyId ||
+      firstRec?.reconciliation?.partyId ||
+      firstRec?.party?.id ||
+      firstRec?.inputMaterial?.partyId ||
+      (filterPartyId !== 'ALL' ? filterPartyId : selectedPartyId);
 
-  const currentPartyNameText = 
-    partyReconciliations[0]?.reconciliation?.party?.companyName || 
-    partyReconciliations[0]?.party?.companyName || 
-    partyReconciliations[0]?.companyName || 
-    currentPartyObj?.companyName || 
-    selectedPartyName || 
-    (filterPartyId !== 'ALL' ? parties.find(p => p.id === filterPartyId)?.companyName : '') || 
-    'VALUED CLIENT';
+    const matchedParty = parties.find((p) => String(p.id) === String(resolvedPartyId));
 
-  const partyEfsCertNo = 
-    partyReconciliations[0]?.reconciliation?.party?.ntn || 
-    partyReconciliations[0]?.party?.ntn || 
-    partyReconciliations[0]?.ntn || 
-    currentPartyObj?.ntn || 
-    currentPartyObj?.companyRegistrationNo || 
-    currentPartyObj?.partyCode || 
-    (filterPartyId !== 'ALL' ? parties.find(p => p.id === filterPartyId)?.ntn : '') || 
-    'N/A';
+    const partyName =
+      firstRec?.reconciliation?.party?.companyName ||
+      firstRec?.party?.companyName ||
+      firstRec?.companyName ||
+      matchedParty?.companyName ||
+      (filterPartyId !== 'ALL'
+        ? parties.find((p) => String(p.id) === String(filterPartyId))?.companyName
+        : '') ||
+      selectedPartyName ||
+      'VALUED CLIENT';
+
+    const efsCertNo =
+      firstRec?.reconciliation?.party?.ntn ||
+      firstRec?.party?.ntn ||
+      firstRec?.ntn ||
+      matchedParty?.ntn ||
+      matchedParty?.companyRegistrationNo ||
+      matchedParty?.partyCode ||
+      (filterPartyId !== 'ALL'
+        ? parties.find((p) => String(p.id) === String(filterPartyId))?.ntn
+        : '') ||
+      'N/A';
+
+    return { partyName, efsCertNo };
+  };
   // ----------------------------------------------------
 
   const currentGdReconciliations = useMemo(() => {
@@ -527,11 +543,12 @@ export default function InputOutputDetailsPage() {
   };
 
   const handleExportExcel = (groupKey: string, rows: any[], importGdNo: string, itemDesc: string) => {
+    const { partyName, efsCertNo } = getPartyMetaFromRows(rows);
     let csvContent = "data:text/csv;charset=utf-8,";
     
     csvContent += `""\n`;
-    csvContent += `,"RECONCILIATION STATEMENT M/s - ${currentPartyNameText}"\n`;
-    csvContent += `,"EFS Authorization Cert No.: ${partyEfsCertNo}"\n\n`;
+    csvContent += `,"RECONCILIATION STATEMENT M/s - ${partyName}"\n`;
+    csvContent += `,"EFS Authorization Cert No.: ${efsCertNo}"\n\n`;
 
     const headers = [
       "S. No.",
@@ -1536,6 +1553,7 @@ export default function InputOutputDetailsPage() {
             });
 
             const itemDesc = rows[0]?.importParticulars || rows[0]?.inputDescription || 'Standard Item';
+            const { partyName: statementPartyName, efsCertNo: statementPartyCertNo } = getPartyMetaFromRows(rows);
 
             const exactTotalConsumed = rows.reduce((sum, r) => sum + Number(r.resolvedTotalConsumed || 0), 0);
             const exactTotalWastage = rows.reduce((sum, r) => sum + Number(r.resolvedWastageQty || 0), 0);
@@ -1605,12 +1623,12 @@ export default function InputOutputDetailsPage() {
                     <thead>
                       <tr className="bg-slate-100 border-b border-slate-200">
                         <th colSpan={20} className="py-4 px-4 text-center text-slate-900 font-black text-base sm:text-xl tracking-wider uppercase">
-                          RECONCILIATION STATEMENT M/s - {currentPartyNameText}
+                          RECONCILIATION STATEMENT M/s - {statementPartyName}
                         </th>
                       </tr>
                       <tr className="bg-slate-100 border-b border-slate-200">
                         <th colSpan={20} className="py-3 px-4 text-center text-slate-800 font-black text-sm sm:text-base tracking-wider uppercase">
-                          EFS Authorization Cert No.: {partyEfsCertNo}
+                          EFS Authorization Cert No.: {statementPartyCertNo}
                         </th>
                       </tr>
 
